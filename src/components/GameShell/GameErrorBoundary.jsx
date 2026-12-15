@@ -44,14 +44,21 @@ class GameErrorBoundaryInner extends Component {
   }
 }
 
-export default function GameErrorBoundary({ gameTitle, children }) {
+export default function GameErrorBoundary({ gameTitle, children, onRetry }) {
   const [retryKey, setRetryKey] = useState(0);
+
+  const handleRetry = () => {
+    if (onRetry) {
+      onRetry();
+    }
+    setRetryKey(value => value + 1);
+  };
 
   return (
     <GameErrorBoundaryInner
       key={retryKey}
       gameTitle={gameTitle}
-      onRetry={() => setRetryKey(value => value + 1)}
+      onRetry={handleRetry}
     >
       {children}
     </GameErrorBoundaryInner>
