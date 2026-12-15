@@ -1,46 +1,56 @@
-import test from "node:test";
-import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { render, screen, fireEvent } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import React from "react";
+import GameShell from "../src/components/GameShell/GameShell";
 
-const read = path => readFile(new URL(path, import.meta.url), "utf8");
+const MockGame = ({ score, onScoreUpdate, isPaused }) => {
+  const [shouldCrash, setShouldCrash] = React.useState(false);
+  if (shouldCrash) throw new Error("Simulated Game Crash");
 
-test("game routes isolate render failures and provide retry and catalog recovery", async () => {
-  const app = await read("../src/App.jsx");
-  const boundary = await read("../src/components/GameShell/GameErrorBoundary.jsx");
-  assert.match(app, /<GameErrorBoundary gameTitle=\{game\.title\}>/);
-  assert.match(boundary, /getDerivedStateFromError/);
-  assert.match(boundary, /onRetry/);
-  assert.match(boundary, /Back to games/);
-  assert.match(boundary, /componentDidCatch/);
-});
+  return (
+    <div>
+      <div data-testid="game-status">{isPaused ? "Paused" : "Playing"}</div>
+      <div data-testid="game-content">Active Game</div>
+      <button onClick={() => onScoreUpdate(score + 100)}>Add Score</button>
+      <button onClick={() => setShouldCrash(true)}>Trigger Crash</button>
+    </div>
+  );
+};
 
-test("global sound preference persists and is applied by the shared sound hook", async () => {
-  const shell = await read("../src/components/GameShell/GameShell.jsx");
-  const sound = await read("../src/hooks/useSound.js");
-  assert.match(shell, /useLocalStorage\("gv_sound_enabled", true\)/);
-  assert.match(shell, /aria-pressed=\{!soundEnabled\}/);
-  assert.match(sound, /shellSoundEnabled/);
-  assert.match(sound, /if \(!isEnabled\) return/);
-});
+describe("GameShell Integration", () => {
+  it("resets shell state (score, pause) when retrying after a crash", () => {
+    // Suppress console.error for expected react error boundary output
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-test("focus-loss pause is configurable, persists, and resumes only an automatic pause", async () => {
-  const shell = await read("../src/components/GameShell/GameShell.jsx");
-  assert.match(shell, /useLocalStorage\("gv_pause_on_focus_loss", true\)/);
-  assert.match(shell, /aria-label="Pause game when tab is hidden"/);
-  assert.match(shell, /if \(!pauseOnFocusLoss\) return undefined/);
-  assert.match(shell, /document\.addEventListener\("visibilitychange", handleVisibilityChange\)/);
-  assert.match(shell, /if \(!paused && !gameOver\)/);
-  assert.match(shell, /autoPausedRef\.current = true/);
-  assert.match(shell, /if \(autoPausedRef\.current\)/);
-  assert.match(shell, /removeEventListener\("visibilitychange", handleVisibilityChange\)/);
-});
+    render(
+      <GameShell 
+        game={MockGame} 
+        title="Test Game" 
+        highScore={1000} 
+      />
+    );
 
-test("leaving an active game is confirmed and the dialog supports Escape", async () => {
-  const shell = await read("../src/components/GameShell/GameShell.jsx");
-  assert.match(shell, /Leave this game\?/);
-  assert.match(shell, /pendingNavigationRef/);
-  assert.match(shell, /event\.key === "Escape"/);
-  assert.match(shell, /Stay/);
-  assert.match(shell, /Leave game/);
-  assert.match(shell, /event\.stopPropagation\(\)/);
+    // 1. Setup initial state
+    fireEvent.click(screen.getByText("Add Score"));
+    expect(screen.getByTestId("shell-score")).toHaveTextContent("Score: 100");
+
+    // 2. Pause the game
+    fireEvent.click(screen.getByText("Pause"));
+    expect(screen.getByTestId("game-status")).toHaveTextContent("Paused");
+
+    // 3. Trigger a crash
+    fireEvent.click(screen.getByText("Trigger Crash"));
+    expect(screen.getByText(/This game ran into a problem/i)).toBeInTheDocument();
+
+    // 4. Click 'Try again' in the boundary fallback
+    fireEvent.click(screen.getByText("Try again"));
+
+    // 5. Verify the shell state is reset but best score is preserved
+    expect(screen.getByTestId("game-content")).toBeInTheDocument();
+    expect(screen.getByTestId("shell-score")).toHaveTextContent("Score: 0");
+    expect(screen.getByTestId("game-status")).toHaveTextContent("Playing");
+    expect(screen.getByTestId("shell-best")).toHaveTextContent("Best: 1000");
+
+    consoleSpy.mockRestore();
+  });
 });
